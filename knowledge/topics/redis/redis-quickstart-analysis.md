@@ -362,6 +362,35 @@ POST /api/notify?msg=안녕하세요
 - 1:N 브로드캐스트: 여러 구독자가 동일 채널을 구독하면 모두 수신
 - 메시지 큐가 필요하면 Redis Streams 사용 권장
 
+**ChannelTopic의 채널 정보는 어디에 저장되는가?**
+
+```java
+@Bean
+public ChannelTopic topic() {
+    return new ChannelTopic("notification");
+}
+```
+
+**둘 다 아니다 — 채널은 "저장"되지 않는다.**
+
+Redis Pub/Sub의 채널은 Key-Value처럼 Redis에 데이터로 저장되는 것이 아니다. 채널은 **구독자가 있을 때만 존재하는 가상의 통로**이다.
+
+| 구분 | 저장 여부 | 설명 |
+|------|----------|------|
+| `ChannelTopic` Java 객체 | Spring 애플리케이션 메모리 (JVM 힙) | 채널 이름 `"notification"` 문자열을 갖고 있는 단순 Java 객체 |
+| Redis 서버의 채널 | 저장되지 않음 | 구독자가 `SUBSCRIBE notification` 하면 Redis가 내부적으로 구독 목록에 등록. 구독자가 0명이 되면 채널 자체가 사라짐 |
+
+동작 순서:
+```
+1. Spring 앱 시작
+2. RedisMessageListenerContainer가 Redis에 "SUBSCRIBE notification" 명령 전송
+3. Redis 서버가 내부 구독 목록에 이 연결을 등록 (디스크에 저장 X, 메모리에만 유지)
+4. PUBLISH 명령이 오면 구독 목록을 보고 메시지 전달
+5. 앱 종료 → 연결 끊김 → 구독 자동 해제 → 구독자 0명이면 채널 소멸
+```
+
+즉, `ChannelTopic("notification")`은 **Spring 측에서 채널 이름을 관리하기 위한 Java 객체**일 뿐이고, Redis 측에서 채널은 **구독 연결이 살아있는 동안에만 존재하는 런타임 개념**이다. AOF나 RDB 스냅샷에도 저장되지 않는다.
+
 ---
 
 ### 4-5. 분산 락 — SETNX + Lua Script
